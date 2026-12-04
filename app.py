@@ -11,6 +11,7 @@ from langchain_core.prompts import ChatPromptTemplate
 
 import tempfile
 import os
+import uuid
 
 # ========================= PAGE CONFIG =========================
 
@@ -247,29 +248,65 @@ if uploaded_file is not None:
 
     st.success("✅ PDF Uploaded Successfully")
 
-    # Save temporary PDF
-    with tempfile.NamedTemporaryFile(
-        delete=False,
-        suffix=".pdf"
-    ) as tmp_file:
+    file_key = f"{uploaded_file.name}-{uploaded_file.size}"
 
-        tmp_file.write(uploaded_file.read())
+    # Build the vector store only ONCE per uploaded file.
+    # (Rebuilding on every rerun added duplicate chunks to Chroma,
+    #  which pushed other projects out of the retrieved results.)
+    if st.session_state.get("file_key") != file_key:
 
-        temp_pdf_path = tmp_file.name
+        with st.spinner("Reading and indexing your PDF... 📖"):
 
-    # Load PDF
-    loader = PyPDFLoader(temp_pdf_path)
+            # Save temporary PDF
+            with tempfile.NamedTemporaryFile(
+                delete=False,
+                suffix=".pdf"
+            ) as tmp_file:
 
-    documents = loader.load()
+                tmp_file.write(uploaded_file.getvalue())
 
-    # ========================= TEXT SPLITTING =========================
+                temp_pdf_path = tmp_file.name
 
-    text_splitter = RecursiveCharacterTextSplitter(
-        chunk_size=1000,
-        chunk_overlap=200
-    )
+            # Load PDF
+            loader = PyPDFLoader(temp_pdf_path)
 
-    chunks = text_splitter.split_documents(documents)
+            documents = loader.load()
+
+            # ========================= TEXT SPLITTING =========================
+
+            text_splitter = RecursiveCharacterTextSplitter(
+                chunk_size=1000,
+                chunk_overlap=200
+            )
+
+            new_chunks = text_splitter.split_documents(documents)
+
+            if len(new_chunks) == 0:
+                st.error(
+                    "No text could be extracted from this PDF. "
+                    "It may be a scanned or image-based PDF."
+                )
+                st.stop()
+
+            # ========================= EMBEDDINGS =========================
+
+            embeddings = load_embeddings()
+
+            # ========================= VECTOR DATABASE =========================
+
+            # Unique collection name so nothing is shared or duplicated
+            new_vectorstore = Chroma.from_documents(
+                documents=new_chunks,
+                embedding=embeddings,
+                collection_name=f"pdf_{uuid.uuid4().hex}"
+            )
+
+            st.session_state["file_key"] = file_key
+            st.session_state["chunks"] = new_chunks
+            st.session_state["vectorstore"] = new_vectorstore
+
+    chunks = st.session_state["chunks"]
+    vectorstore = st.session_state["vectorstore"]
 
     # ========================= CHUNK DISPLAY =========================
 
@@ -282,30 +319,12 @@ if uploaded_file is not None:
         unsafe_allow_html=True
     )
 
-    if len(chunks) == 0:
-        st.error(
-            "No text could be extracted from this PDF. "
-            "It may be a scanned or image-based PDF."
-        )
-        st.stop()
-
-    # ========================= EMBEDDINGS =========================
-
-    embeddings = load_embeddings()
-
-    # ========================= VECTOR DATABASE =========================
-
-    vectorstore = Chroma.from_documents(
-        documents=chunks,
-        embedding=embeddings
-    )
-
     # ========================= RETRIEVER =========================
 
     # Small PDFs (like resumes) have only a few chunks,
     # so fetch most of them to avoid missing information.
     retriever = vectorstore.as_retriever(
-        search_kwargs={"k": min(8, len(chunks))}
+        search_kwargs={"k": min(10, len(chunks))}
     )
 
     # ========================= QUESTION INPUT =========================
@@ -344,6 +363,11 @@ if uploaded_file is not None:
 
                     Answer the question using the context. You may summarize,
                     list, or combine information from different parts of it.
+
+                    If the question asks for a list (for example projects,
+                    skills, companies or certifications), list ALL the items
+                    you can find in the context, not just the first one.
+                    Go through the whole context carefully before answering.
 
                     Only if the context truly has nothing relevant to the
                     question, say:
