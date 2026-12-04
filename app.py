@@ -2,6 +2,10 @@
 # llama-3.3-70b-versatile was retired by Groq on 16 Aug 2026.
 # You can override the model from Streamlit Secrets with GROQ_MODEL.
 
+import streamlit as st
+from dotenv import load_dotenv
+from langchain_groq import ChatGroq
+
 try:
     MODEL_NAME = st.secrets.get("GROQ_MODEL", "openai/gpt-oss-120b")
 except Exception:
