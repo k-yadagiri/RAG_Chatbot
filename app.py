@@ -9,6 +9,8 @@ from langchain_community.vectorstores import Chroma
 from langchain_huggingface import HuggingFaceEmbeddings
 from langchain_core.prompts import ChatPromptTemplate
 
+import base64
+import html
 import tempfile
 import os
 import uuid
@@ -18,7 +20,8 @@ import uuid
 st.set_page_config(
     page_title="AI RAG PDF Assistant",
     page_icon="🤖",
-    layout="wide"
+    layout="wide",
+    initial_sidebar_state="expanded"
 )
 
 # ========================= CUSTOM CSS =========================
@@ -26,166 +29,243 @@ st.set_page_config(
 st.markdown("""
 <style>
 
-/* Main Background */
+/* ---------- Base ---------- */
 .stApp {
-    background: linear-gradient(
-        135deg,
-        #0f172a,
-        #1e293b,
-        #111827
-    );
-    color: white;
+    background: #1b1e26;
+    color: #e5e7eb;
 }
 
-/* Hide Streamlit Header */
-header {
+/* Keep the header (so the sidebar toggle still works) but make it invisible */
+header[data-testid="stHeader"] {
+    background: transparent;
+}
+#MainMenu, footer {
     visibility: hidden;
 }
 
-/* Main Title */
-.main-title {
-    font-size: 60px;
-    font-weight: bold;
-    text-align: center;
-    background: linear-gradient(
-        90deg,
-        #38bdf8,
-        #818cf8,
-        #c084fc
-    );
-    -webkit-background-clip: text;
-    -webkit-text-fill-color: transparent;
-    margin-top: 20px;
-    margin-bottom: 10px;
+.block-container {
+    padding-top: 1.6rem;
+    padding-bottom: 1rem;
+    max-width: 100%;
 }
 
-/* Subtitle */
-.sub-text {
-    text-align: center;
-    color: #cbd5e1;
-    font-size: 20px;
-    margin-bottom: 40px;
-}
-
-/* Upload Box */
-section[data-testid="stFileUploader"] {
-    background: rgba(255,255,255,0.05);
-    border: 1px solid rgba(255,255,255,0.1);
-    padding: 25px;
-    border-radius: 20px;
-    backdrop-filter: blur(12px);
-}
-
-/* Text Input */
-.stTextInput > div > div > input {
-    background-color: rgba(255,255,255,0.08);
-    color: white;
-    border-radius: 14px;
-    border: 1px solid #38bdf8;
-    padding: 14px;
-    font-size: 17px;
-}
-
-/* Input Placeholder */
-input::placeholder {
-    color: #cbd5e1 !important;
-}
-
-/* Buttons */
-.stButton > button {
-    width: 100%;
-    background: linear-gradient(
-        90deg,
-        #06b6d4,
-        #3b82f6,
-        #8b5cf6
-    );
-    color: white;
-    font-size: 18px;
-    font-weight: bold;
-    border-radius: 14px;
-    border: none;
-    padding: 14px;
-    transition: 0.3s;
-}
-
-/* Button Hover */
-.stButton > button:hover {
-    transform: scale(1.02);
-    box-shadow: 0px 0px 20px rgba(59,130,246,0.6);
-}
-
-/* Chunk Counter */
-.chunk-box {
-    background: linear-gradient(
-        90deg,
-        #0ea5e9,
-        #6366f1
-    );
-    padding: 14px;
-    border-radius: 14px;
-    text-align: center;
-    color: white;
-    font-weight: bold;
-    font-size: 18px;
-    margin-top: 20px;
-    margin-bottom: 20px;
-}
-
-/* Response Box */
-.response-box {
-    background: rgba(255,255,255,0.05);
-    padding: 30px;
-    border-radius: 20px;
-    border: 1px solid rgba(255,255,255,0.1);
-    backdrop-filter: blur(12px);
-    margin-top: 20px;
-    color: white;
-    line-height: 1.9;
-    font-size: 18px;
-}
-
-/* Sidebar */
+/* ---------- Sidebar ---------- */
 section[data-testid="stSidebar"] {
-    background-color: #020617;
+    background: #14161c;
+    border-right: 1px solid rgba(255,255,255,0.06);
 }
 
-/* Success Message */
-.stAlert {
-    border-radius: 15px;
+.brand {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin: 4px 0 22px 0;
+}
+.brand-logo {
+    width: 40px;
+    height: 40px;
+    border-radius: 50%;
+    border: 3px solid #e5e7eb;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-weight: 800;
+    font-size: 20px;
+    color: #e5e7eb;
+}
+.brand-name {
+    font-size: 21px;
+    font-weight: 700;
+    color: #f3f4f6;
+}
+
+.kb-title {
+    font-size: 17px;
+    font-weight: 600;
+    color: #9ca3af;
+    margin: 26px 0 10px 0;
+}
+
+/* Upload button (restyles the file uploader) */
+[data-testid="stFileUploaderDropzone"] {
+    background: transparent;
+    border: none;
+    padding: 0;
+}
+[data-testid="stFileUploaderDropzoneInstructions"] {
+    display: none;
+}
+[data-testid="stFileUploaderDropzone"] button {
+    width: 100%;
+    background: #5b5ce6;
+    color: #ffffff;
+    border: none;
+    border-radius: 12px;
+    padding: 14px 10px;
+    font-size: 0;
+    transition: background 0.2s;
+}
+[data-testid="stFileUploaderDropzone"] button:hover {
+    background: #6d6ef0;
+}
+[data-testid="stFileUploaderDropzone"] button::after {
+    content: "+  Upload Document";
+    font-size: 16px;
+    font-weight: 600;
+}
+/* The knowledge base list below replaces the uploader's own file list */
+[data-testid="stFileUploaderFile"],
+[data-testid="stFileUploaderFileList"],
+[data-testid="stFileUploaderPagination"] {
+    display: none !important;
+}
+
+/* Knowledge base items (radio buttons styled as cards) */
+section[data-testid="stSidebar"] div[role="radiogroup"] {
+    gap: 8px;
+}
+section[data-testid="stSidebar"] div[role="radiogroup"] > label {
+    background: rgba(255,255,255,0.04);
+    border: 1px solid rgba(255,255,255,0.06);
+    border-radius: 12px;
+    padding: 12px 14px;
+    width: 100%;
+}
+section[data-testid="stSidebar"] div[role="radiogroup"] > label:has(input:checked) {
+    background: rgba(91,92,230,0.22);
+    border-color: #5b5ce6;
+}
+
+section[data-testid="stSidebar"] .stButton > button {
+    width: 100%;
+    background: transparent;
+    color: #9ca3af;
+    border: 1px solid rgba(255,255,255,0.12);
+    border-radius: 12px;
+    padding: 8px;
+    margin-top: 10px;
+}
+section[data-testid="stSidebar"] .stButton > button:hover {
+    color: #f87171;
+    border-color: #f87171;
+}
+
+/* ---------- Panels ---------- */
+.panel-title {
+    font-size: 21px;
+    font-weight: 700;
+    color: #f3f4f6;
+    padding-bottom: 14px;
+    margin-bottom: 12px;
+    border-bottom: 1px solid rgba(255,255,255,0.08);
+}
+
+/* ---------- Chat ---------- */
+[data-testid="stChatMessage"] {
+    background: transparent;
+    padding: 6px 0;
+    gap: 12px;
+}
+
+/* Assistant bubble: light gray, like the reference */
+[data-testid="stChatMessageContent"] {
+    background: #e5e7eb;
+    border-radius: 18px;
+    padding: 14px 20px;
+    width: fit-content;
+    max-width: 88%;
+}
+[data-testid="stChatMessageContent"] p,
+[data-testid="stChatMessageContent"] li,
+[data-testid="stChatMessageContent"] span,
+[data-testid="stChatMessageContent"] strong,
+[data-testid="stChatMessageContent"] h1,
+[data-testid="stChatMessageContent"] h2,
+[data-testid="stChatMessageContent"] h3 {
+    color: #111827;
+    font-size: 16px;
+    line-height: 1.7;
+}
+
+/* User bubble: dark indigo, aligned right */
+[data-testid="stChatMessage"]:has([data-testid="stChatMessageAvatarUser"]) {
+    flex-direction: row-reverse;
+}
+[data-testid="stChatMessage"]:has([data-testid="stChatMessageAvatarUser"]) [data-testid="stChatMessageContent"] {
+    background: #3b3f63;
+}
+[data-testid="stChatMessage"]:has([data-testid="stChatMessageAvatarUser"]) [data-testid="stChatMessageContent"] p,
+[data-testid="stChatMessage"]:has([data-testid="stChatMessageAvatarUser"]) [data-testid="stChatMessageContent"] span,
+[data-testid="stChatMessage"]:has([data-testid="stChatMessageAvatarUser"]) [data-testid="stChatMessageContent"] li {
+    color: #ffffff;
+}
+
+/* Chat input */
+[data-testid="stChatInput"] {
+    background: rgba(255,255,255,0.04);
+    border: 1px solid rgba(255,255,255,0.14);
+    border-radius: 16px;
+}
+[data-testid="stChatInput"] textarea {
+    color: #f3f4f6;
+}
+
+/* ---------- Document viewer ---------- */
+.doc-head {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    margin-bottom: 16px;
+}
+.doc-icon {
+    width: 40px;
+    height: 48px;
+    border-radius: 6px;
+    background: #f3f4f6;
+    color: #dc2626;
+    font-size: 11px;
+    font-weight: 800;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+.doc-name {
+    font-size: 18px;
+    font-weight: 600;
+    color: #f3f4f6;
+    word-break: break-all;
+}
+.viewer-frame {
+    width: 100%;
+    height: 560px;
+    border: none;
+    border-radius: 10px;
+    background: #ffffff;
+}
+
+/* ---------- Empty states ---------- */
+.empty-state {
+    text-align: center;
+    color: #9ca3af;
+    padding: 90px 20px;
+    font-size: 17px;
+    line-height: 1.7;
+}
+.empty-state b {
+    color: #e5e7eb;
+    font-size: 20px;
 }
 
 /* Scrollbar */
 ::-webkit-scrollbar {
-    width: 10px;
+    width: 8px;
 }
-
 ::-webkit-scrollbar-thumb {
-    background: #3b82f6;
-    border-radius: 10px;
-}
-
-/* Footer */
-.footer {
-    text-align: center;
-    color: #94a3b8;
-    margin-top: 40px;
-    font-size: 15px;
+    background: #4b5563;
+    border-radius: 8px;
 }
 
 </style>
-""", unsafe_allow_html=True)
-
-# ========================= HERO SECTION =========================
-
-st.markdown("""
-<div class="main-title">
-    🤖 AI RAG PDF Assistant
-</div>
-
-<div class="sub-text">
-    Upload PDFs • Retrieve Knowledge • Ask Questions • Powered by Groq + LangChain
-</div>
 """, unsafe_allow_html=True)
 
 # ========================= LOAD ENV =========================
@@ -229,191 +309,327 @@ llm = ChatGroq(
 
 # ========================= EMBEDDINGS (CACHED) =========================
 
-@st.cache_resource
-def load_embeddings():
-    return HuggingFaceEmbeddings(
-        model_name="sentence-transformers/all-MiniLM-L6-v2"
+# ========================= HELPERS =========================
+
+def format_size(num_bytes):
+    if num_bytes >= 1024 * 1024:
+        return f"{num_bytes / (1024 * 1024):.1f} MB"
+    return f"{num_bytes / 1024:.0f} KB"
+
+
+def build_document(uploaded_pdf):
+    """Read a PDF, split it, and index it in its own Chroma collection."""
+
+    pdf_bytes = uploaded_pdf.getvalue()
+
+    # Save temporary PDF
+    with tempfile.NamedTemporaryFile(
+        delete=False,
+        suffix=".pdf"
+    ) as tmp_file:
+
+        tmp_file.write(pdf_bytes)
+
+        temp_pdf_path = tmp_file.name
+
+    try:
+        # Load PDF
+        loader = PyPDFLoader(temp_pdf_path)
+
+        documents = loader.load()
+    finally:
+        os.remove(temp_pdf_path)
+
+    # Text splitting
+    text_splitter = RecursiveCharacterTextSplitter(
+        chunk_size=1000,
+        chunk_overlap=200
     )
 
-# ========================= FILE UPLOAD =========================
+    chunks = text_splitter.split_documents(documents)
 
-uploaded_file = st.file_uploader(
-    "📂 Upload your PDF",
-    type="pdf"
-)
+    if len(chunks) == 0:
+        return None
 
-# ========================= PROCESS PDF =========================
+    # Embeddings + vector database (unique collection per document)
+    embeddings = load_embeddings()
 
-if uploaded_file is not None:
-
-    st.success("✅ PDF Uploaded Successfully")
-
-    file_key = f"{uploaded_file.name}-{uploaded_file.size}"
-
-    # Build the vector store only ONCE per uploaded file.
-    # (Rebuilding on every rerun added duplicate chunks to Chroma,
-    #  which pushed other projects out of the retrieved results.)
-    if st.session_state.get("file_key") != file_key:
-
-        with st.spinner("Reading and indexing your PDF... 📖"):
-
-            # Save temporary PDF
-            with tempfile.NamedTemporaryFile(
-                delete=False,
-                suffix=".pdf"
-            ) as tmp_file:
-
-                tmp_file.write(uploaded_file.getvalue())
-
-                temp_pdf_path = tmp_file.name
-
-            # Load PDF
-            loader = PyPDFLoader(temp_pdf_path)
-
-            documents = loader.load()
-
-            # ========================= TEXT SPLITTING =========================
-
-            text_splitter = RecursiveCharacterTextSplitter(
-                chunk_size=1000,
-                chunk_overlap=200
-            )
-
-            new_chunks = text_splitter.split_documents(documents)
-
-            if len(new_chunks) == 0:
-                st.error(
-                    "No text could be extracted from this PDF. "
-                    "It may be a scanned or image-based PDF."
-                )
-                st.stop()
-
-            # ========================= EMBEDDINGS =========================
-
-            embeddings = load_embeddings()
-
-            # ========================= VECTOR DATABASE =========================
-
-            # Unique collection name so nothing is shared or duplicated
-            new_vectorstore = Chroma.from_documents(
-                documents=new_chunks,
-                embedding=embeddings,
-                collection_name=f"pdf_{uuid.uuid4().hex}"
-            )
-
-            st.session_state["file_key"] = file_key
-            st.session_state["chunks"] = new_chunks
-            st.session_state["vectorstore"] = new_vectorstore
-
-    chunks = st.session_state["chunks"]
-    vectorstore = st.session_state["vectorstore"]
-
-    # ========================= CHUNK DISPLAY =========================
-
-    st.markdown(
-        f'''
-        <div class="chunk-box">
-            📚 Total Chunks Created: {len(chunks)}
-        </div>
-        ''',
-        unsafe_allow_html=True
+    vectorstore = Chroma.from_documents(
+        documents=chunks,
+        embedding=embeddings,
+        collection_name=f"pdf_{uuid.uuid4().hex}"
     )
 
-    # ========================= RETRIEVER =========================
+    return {
+        "name": uploaded_pdf.name,
+        "size": len(pdf_bytes),
+        "bytes": pdf_bytes,
+        "chunk_count": len(chunks),
+        "vectorstore": vectorstore
+    }
+
+
+def generate_answer(doc, question):
+    """Retrieve relevant chunks from the document and ask the LLM."""
 
     # Small PDFs (like resumes) have only a few chunks,
     # so fetch most of them to avoid missing information.
-    retriever = vectorstore.as_retriever(
-        search_kwargs={"k": min(10, len(chunks))}
+    retriever = doc["vectorstore"].as_retriever(
+        search_kwargs={"k": min(10, doc["chunk_count"])}
     )
 
-    # ========================= QUESTION INPUT =========================
+    # Retrieve relevant chunks
+    retrieved_docs = retriever.invoke(question)
 
-    question = st.text_input(
-        "💬 Ask a question from the PDF"
+    # Combine context
+    context = "\n\n".join(
+        [d.page_content for d in retrieved_docs]
     )
 
-    # ========================= RESPONSE BUTTON =========================
+    # ========================= PROMPT =========================
 
-    if st.button("🚀 Generate Response"):
+    prompt = ChatPromptTemplate.from_template(
+        """
+        You are a helpful AI assistant. The context below is text
+        extracted from a PDF document (for example a resume).
 
-        if question:
+        Answer the question using the context. You may summarize,
+        list, or combine information from different parts of it.
 
-            with st.spinner("Thinking... 🤔"):
+        If the question asks for a list (for example projects,
+        skills, companies or certifications), list ALL the items
+        you can find in the context, not just the first one.
+        Go through the whole context carefully before answering.
 
-                # Retrieve relevant chunks
-                retrieved_docs = retriever.invoke(question)
+        Only if the context truly has nothing relevant to the
+        question, say:
+        "Answer not found in the uploaded PDF."
 
-                # Combine context
-                context = "\n\n".join(
-                    [doc.page_content for doc in retrieved_docs]
+        Context:
+        {context}
+
+        Question:
+        {question}
+        """
+    )
+
+    # Final Prompt
+    final_prompt = prompt.format(
+        context=context,
+        question=question
+    )
+
+    # Generate response
+    response = llm.invoke(final_prompt)
+
+    return response.content
+
+
+# ========================= SESSION STATE =========================
+
+if "docs" not in st.session_state:
+    st.session_state["docs"] = {}
+
+if "chats" not in st.session_state:
+    st.session_state["chats"] = {}
+
+if "uploader_version" not in st.session_state:
+    st.session_state["uploader_version"] = 0
+
+# ========================= SIDEBAR =========================
+
+with st.sidebar:
+
+    st.markdown("""
+    <div class="brand">
+        <div class="brand-logo">R</div>
+        <div class="brand-name">RAG Assistant</div>
+    </div>
+    """, unsafe_allow_html=True)
+
+    uploaded_files = st.file_uploader(
+        "Upload Document",
+        type="pdf",
+        accept_multiple_files=True,
+        key=f"uploader_{st.session_state['uploader_version']}",
+        label_visibility="collapsed"
+    )
+
+    # Index every newly uploaded PDF (only once per file)
+    current_keys = []
+    newly_added = []
+
+    for f in uploaded_files or []:
+
+        key = f"{f.name}-{f.size}"
+
+        if key not in st.session_state["docs"]:
+
+            with st.spinner(f"Reading {f.name}..."):
+
+                new_doc = build_document(f)
+
+            if new_doc is None:
+                st.error(
+                    f"No text could be found in {f.name}. "
+                    "It may be a scanned or image-based PDF."
                 )
+                continue
 
-                # ===== DEBUG: shows what the model actually received =====
-                # Delete this block once everything works well.
-                with st.expander("🔍 Retrieved context (debug)"):
-                    st.text(context)
+            st.session_state["docs"][key] = new_doc
+            st.session_state["chats"].setdefault(key, [])
+            newly_added.append(key)
 
-                # ========================= PROMPT =========================
+        current_keys.append(key)
 
-                prompt = ChatPromptTemplate.from_template(
-                    """
-                    You are a helpful AI assistant. The context below is text
-                    extracted from a PDF document (for example a resume).
+    ready_keys = [k for k in current_keys if k in st.session_state["docs"]]
 
-                    Answer the question using the context. You may summarize,
-                    list, or combine information from different parts of it.
+    st.markdown('<div class="kb-title">Knowledge Base</div>', unsafe_allow_html=True)
 
-                    If the question asks for a list (for example projects,
-                    skills, companies or certifications), list ALL the items
-                    you can find in the context, not just the first one.
-                    Go through the whole context carefully before answering.
+    if ready_keys:
 
-                    Only if the context truly has nothing relevant to the
-                    question, say:
-                    "Answer not found in the uploaded PDF."
+        # Make the newest upload the active document
+        if newly_added:
+            st.session_state["active_doc"] = newly_added[-1]
+        elif st.session_state.get("active_doc") not in ready_keys:
+            st.session_state["active_doc"] = ready_keys[0]
 
-                    Context:
-                    {context}
+        st.radio(
+            "Knowledge Base",
+            options=ready_keys,
+            format_func=lambda k: (
+                f"📄 {st.session_state['docs'][k]['name']}  ·  "
+                f"{format_size(st.session_state['docs'][k]['size'])}"
+            ),
+            key="active_doc",
+            label_visibility="collapsed"
+        )
 
-                    Question:
-                    {question}
-                    """
-                )
+        if st.button("🗑  Clear all documents"):
+            st.session_state["docs"] = {}
+            st.session_state["chats"] = {}
+            st.session_state["uploader_version"] += 1
+            st.rerun()
 
-                # Final Prompt
-                final_prompt = prompt.format(
-                    context=context,
-                    question=question
-                )
+    else:
+        st.caption("No documents yet. Upload a PDF to get started.")
 
-                # ========================= GENERATE RESPONSE =========================
+# ========================= ACTIVE DOCUMENT =========================
 
-                response = llm.invoke(final_prompt)
+active_key = st.session_state.get("active_doc") if ready_keys else None
+doc = st.session_state["docs"].get(active_key) if active_key else None
 
-                # ========================= RESPONSE TITLE =========================
+# ========================= MAIN LAYOUT =========================
 
-                st.markdown("""
-                <h2 style='color:#38bdf8; margin-top:30px;'>
-                    🤖 RAG Response
-                </h2>
-                """, unsafe_allow_html=True)
+chat_col, viewer_col = st.columns([3, 2], gap="large")
 
-                # ========================= RESPONSE BOX =========================
+# ---------- Chat ----------
 
-                st.markdown(
-                    f'''
-                    <div class="response-box">
-                        {response.content}
-                    </div>
-                    ''',
-                    unsafe_allow_html=True
-                )
+with chat_col:
 
-# ========================= FOOTER =========================
+    st.markdown('<div class="panel-title">Chat</div>', unsafe_allow_html=True)
 
-st.markdown("""
-<div class="footer">
-    Built with ❤️ using Streamlit, LangChain, Groq, ChromaDB & HuggingFace Embeddings
-</div>
-""", unsafe_allow_html=True)
+    chat_box = st.container(height=540, border=False)
+
+    question = st.chat_input(
+        "Ask your documents...",
+        disabled=(doc is None)
+    )
+
+    with chat_box:
+
+        if doc is None:
+
+            st.markdown("""
+            <div class="empty-state">
+                <b>Upload a PDF to start chatting</b><br>
+                Use the Upload Document button in the sidebar,<br>
+                then ask anything about your file.
+            </div>
+            """, unsafe_allow_html=True)
+
+        else:
+
+            history = st.session_state["chats"].setdefault(active_key, [])
+
+            if not history:
+                with st.chat_message("assistant", avatar="🤖"):
+                    st.markdown(
+                        f"Hi! I've read **{doc['name']}**. "
+                        "Ask me anything about it."
+                    )
+
+            for message in history:
+                with st.chat_message(
+                    message["role"],
+                    avatar="🧑" if message["role"] == "user" else "🤖"
+                ):
+                    st.markdown(message["content"])
+
+            if question:
+
+                history.append({"role": "user", "content": question})
+
+                with st.chat_message("user", avatar="🧑"):
+                    st.markdown(question)
+
+                with st.chat_message("assistant", avatar="🤖"):
+
+                    with st.spinner("Thinking... 🤔"):
+                        try:
+                            answer = generate_answer(doc, question)
+                        except Exception as error:
+                            answer = (
+                                "Sorry, I couldn't get an answer this time. "
+                                f"Please try again.\n\n`{error}`"
+                            )
+
+                    st.markdown(answer)
+
+                history.append({"role": "assistant", "content": answer})
+
+# ---------- Document viewer ----------
+
+with viewer_col:
+
+    st.markdown('<div class="panel-title">Document Viewer</div>', unsafe_allow_html=True)
+
+    if doc is None:
+
+        st.markdown("""
+        <div class="empty-state">
+            <b>No document selected</b><br>
+            Your PDF will appear here after you upload it.
+        </div>
+        """, unsafe_allow_html=True)
+
+    else:
+
+        st.markdown(
+            f"""
+            <div class="doc-head">
+                <div class="doc-icon">PDF</div>
+                <div class="doc-name">{html.escape(doc['name'])}</div>
+            </div>
+            """,
+            unsafe_allow_html=True
+        )
+
+        pdf_b64 = base64.b64encode(doc["bytes"]).decode("utf-8")
+
+        st.markdown(
+            f"""
+            <iframe class="viewer-frame"
+                src="data:application/pdf;base64,{pdf_b64}"
+                type="application/pdf"></iframe>
+            """,
+            unsafe_allow_html=True
+        )
+
+        st.download_button(
+            "⬇  Download PDF",
+            data=doc["bytes"],
+            file_name=doc["name"],
+            mime="application/pdf",
+            use_container_width=True
+        )
