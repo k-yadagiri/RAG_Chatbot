@@ -309,6 +309,13 @@ llm = ChatGroq(
 
 # ========================= EMBEDDINGS (CACHED) =========================
 
+@st.cache_resource
+def load_embeddings():
+    return HuggingFaceEmbeddings(
+        model_name="sentence-transformers/all-MiniLM-L6-v2"
+    )
+
+
 # ========================= HELPERS =========================
 
 def format_size(num_bytes):
